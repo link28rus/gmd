@@ -45,6 +45,7 @@ import {
 import { ApiError } from '@/lib/api/client';
 import { BlockDialog } from '@/components/children/block-dialog';
 import { ScheduleDialog } from '@/components/children/schedule-dialog';
+import { ChildAvatar } from '@/components/avatar/child-avatar';
 import { useChildren } from '@/lib/hooks/use-children';
 
 type RangeTab = 'today' | 'yesterday' | 'week';
@@ -52,7 +53,7 @@ type RangeTab = 'today' | 'yesterday' | 'week';
 const RANGE_LABELS: Record<RangeTab, string> = {
   yesterday: 'Вчера',
   today: 'Сегодня',
-  week: 'Неделя',
+  week: '7 дней',
 };
 
 const CATEGORY_LABELS: Record<AppCategory, string> = {
@@ -68,20 +69,6 @@ const CATEGORY_LABELS: Record<AppCategory, string> = {
   system: 'Системные',
   other: 'Другое',
 };
-
-const CATEGORY_ORDER: AppCategory[] = [
-  'social',
-  'messengers',
-  'video',
-  'games',
-  'browsers',
-  'education',
-  'music',
-  'navigation',
-  'shopping',
-  'system',
-  'other',
-];
 
 function fmtMinutes(seconds: number): string {
   if (seconds < 60) return `${seconds} сек`;
@@ -123,23 +110,26 @@ export default function ParentalControlClient({
   const apps = appsQ.data?.apps ?? [];
   const activeBlock = activeBlockQ.data ?? null;
   const rules = rulesQ.data?.rules ?? [];
+  const lastReport = statusQ.data?.usageReportedAt;
+  const timeZone = statusQ.data?.timezone ?? 'UTC';
 
-  // Имя ребёнка для диалога — берём из useChildren (cached одним fetch'ем для
-  // всего кабинета). Если ещё не загружено или не нашлось — fallback «ребёнка».
   const childrenQ = useChildren();
-  const childName = useMemo(() => {
-    const c = childrenQ.data?.children.find((x) => x.id === childId);
-    return c?.name ?? 'ребёнка';
-  }, [childrenQ.data, childId]);
+  const child = childrenQ.data?.children.find((item) => item.id === childId);
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
-      <div className="mb-6 flex items-center gap-3">
+    <div className="mx-auto max-w-3xl px-4 pb-6 pt-2 sm:px-6">
+      <header
+        className={
+          onBack
+            ? 'mb-3 flex items-center gap-3 py-3'
+            : 'sticky top-0 z-10 -mx-4 mb-3 flex items-center gap-3 border-b border-border bg-background px-4 py-3 sm:-mx-6 sm:px-6'
+        }
+      >
         {onBack ? (
           <button
             type="button"
             onClick={onBack}
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
             title="Закрыть"
             aria-label="Закрыть"
           >
@@ -148,14 +138,31 @@ export default function ParentalControlClient({
         ) : (
           <Link
             href="/cabinet"
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
             title="Назад"
+            aria-label="Назад"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
         )}
-        <h1 className="text-2xl font-semibold text-foreground">Родительский контроль</h1>
-      </div>
+        {!onBack && child && (
+          <div aria-hidden>
+            <ChildAvatar
+              name={child.name}
+              avatarKey={child.avatarKey}
+              childId={child.id}
+              size={40}
+            />
+          </div>
+        )}
+        <h1 className="min-w-0 font-semibold text-foreground">
+          <span className={onBack ? 'text-xl' : 'block text-sm font-medium text-muted-foreground'}>
+            Родительский контроль
+          </span>
+          {/* В WebView имя закреплено в нативной шапке приложения. */}
+          {!onBack && child && <span className="block break-words text-xl">{child.name}</span>}
+        </h1>
+      </header>
 
       {/* v0.39: активная блокировка показывается всегда (не зависит от таб'а) */}
       {statusQ.isPending && (
@@ -177,17 +184,6 @@ export default function ParentalControlClient({
                   ? 'Правила применены на телефоне ребёнка'
                   : 'Ожидаем подтверждение правил с телефона ребёнка'}
           </p>
-          {statusQ.data.usageStats === false && (
-            <p className="mt-1">Доступ к статистике выключен. Новые данные не собираются.</p>
-          )}
-          <p className="mt-1 text-muted-foreground">
-            {statusQ.data.usageReportedAt
-              ? `Статистика получена: ${new Date(statusQ.data.usageReportedAt).toLocaleString('ru-RU')}`
-              : 'Статистика с телефона ещё не получена'}
-          </p>
-          {statusQ.data.timezone && (
-            <p className="mt-1 text-muted-foreground">Время ребёнка: {statusQ.data.timezone}</p>
-          )}
         </div>
       )}
       {activeBlock && (
@@ -198,24 +194,6 @@ export default function ParentalControlClient({
         />
       )}
 
-      <Tabs tab={tab} onChange={setTab} />
-
-      {usageQ.isPending && (
-        <p className="mt-6 text-sm text-muted-foreground">Загрузка статистики…</p>
-      )}
-      {usageQ.isError && (
-        <p className="mt-6 text-sm text-red-600">
-          Не удалось загрузить статистику:{' '}
-          {usageQ.error instanceof Error ? usageQ.error.message : 'ошибка'}
-        </p>
-      )}
-
-      {range && statusQ.data?.usageReportedAt && <SummaryCard range={range} tab={tab} />}
-      {range && statusQ.data?.usageReportedAt && <Chart range={range} tab={tab} />}
-      {range && statusQ.data?.usageReportedAt && <CategoryChips byCategory={range.byCategory} />}
-
-      {/* v0.39: рабочая кнопка «Заблокировать». Если блок уже активен —
-          скрываем (управление сверху на ActiveBlockCard). */}
       {!activeBlock && (
         <BlockButton
           disabled={
@@ -224,6 +202,69 @@ export default function ParentalControlClient({
           onClick={() => setBlockDialogOpen(true)}
         />
       )}
+
+      <section
+        aria-labelledby="screen-time-title"
+        className="mt-5 rounded-2xl border border-border bg-card p-4 sm:p-5"
+      >
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="screen-time-title" className="text-lg font-semibold text-foreground">
+            Экранное время
+          </h2>
+          {lastReport && (
+            <p className="text-xs text-muted-foreground">
+              Последний отчёт ·{' '}
+              <time dateTime={lastReport}>
+                {new Date(lastReport).toLocaleString('ru-RU', {
+                  timeZone,
+                  day: 'numeric',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  timeZoneName: 'short',
+                })}
+              </time>
+            </p>
+          )}
+        </div>
+        <Tabs tab={tab} onChange={setTab} />
+        {statusQ.data?.usageStats === false && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Доступ к статистике выключен. Новые данные не собираются.
+          </p>
+        )}
+        {(usageQ.isPending || (statusQ.isPending && range?.totalSeconds === 0)) && (
+          <p className="mt-4 text-sm text-muted-foreground">Загрузка статистики…</p>
+        )}
+        {usageQ.isError && (
+          <p role="alert" className="mt-4 text-sm text-red-600">
+            Не удалось загрузить статистику
+          </p>
+        )}
+        {range && range.totalSeconds > 0 && (
+          <>
+            <p className="mt-4 text-sm text-muted-foreground">Время в приложениях</p>
+            <p className="text-3xl font-semibold tabular-nums text-foreground">
+              {fmtMinutes(range.totalSeconds)}
+            </p>
+            <Chart
+              key={`${childId}-${tab}`}
+              seconds={range.byHour}
+              isWeek={tab === 'week'}
+              timeZone={timeZone}
+              fetchedAt={usageQ.dataUpdatedAt}
+            />
+            <CategoryChips byCategory={range.byCategory} />
+          </>
+        )}
+        {range?.totalSeconds === 0 && !statusQ.isPending && statusQ.data?.usageStats !== false && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            {lastReport === null
+              ? 'Статистика с телефона ещё не получена'
+              : 'За этот период нет записей'}
+          </p>
+        )}
+      </section>
 
       {/* v0.48: расписания автоблокировки (по дням и времени). */}
       <SchedulesSection childId={childId} timezone={statusQ.data?.timezone ?? null} />
@@ -241,7 +282,7 @@ export default function ParentalControlClient({
 
       <BlockDialog
         childId={childId}
-        childName={childName}
+        childName={child?.name ?? 'ребёнка'}
         open={blockDialogOpen}
         onOpenChange={setBlockDialogOpen}
       />
@@ -252,16 +293,17 @@ export default function ParentalControlClient({
 // ─── Tabs ───────────────────────────────────────────────────────────────
 
 function Tabs({ tab, onChange }: { tab: RangeTab; onChange: (t: RangeTab) => void }): ReactElement {
-  const items: RangeTab[] = ['yesterday', 'today', 'week'];
+  const items: RangeTab[] = ['today', 'yesterday', 'week'];
   return (
     <div className="inline-flex rounded-lg border border-border bg-card p-1">
       {items.map((it) => (
         <button
           key={it}
           type="button"
+          aria-pressed={tab === it}
           onClick={() => onChange(it)}
           className={
-            'rounded-md px-4 py-1.5 text-sm font-medium transition-colors ' +
+            'rounded-md px-3 py-1.5 text-sm font-medium transition-colors sm:px-4 ' +
             (tab === it
               ? 'bg-foreground text-background'
               : 'text-muted-foreground hover:text-foreground')
@@ -274,107 +316,124 @@ function Tabs({ tab, onChange }: { tab: RangeTab; onChange: (t: RangeTab) => voi
   );
 }
 
-// ─── Summary ────────────────────────────────────────────────────────────
+// ─── Chart ──────────────────────────────────────────────────────────────
 
-function SummaryCard({ range, tab }: { range: UsageRangeDto; tab: RangeTab }): ReactElement {
-  const showVs = tab === 'today' && range.vsAverage !== null;
-  return (
-    <div className="mt-6 rounded-2xl border border-border bg-card p-5">
-      <p className="text-sm text-muted-foreground">Время в приложениях</p>
-      <div className="mt-1 flex items-baseline gap-3">
-        <p className="text-4xl font-semibold text-foreground">{fmtMinutes(range.totalSeconds)}</p>
-        {showVs && (
-          <span
-            className={
-              'text-sm font-medium ' +
-              ((range.vsAverage ?? 0) > 0 ? 'text-orange-600' : 'text-emerald-600')
-            }
-          >
-            {(range.vsAverage ?? 0) > 0 ? '↑' : '↓'} {Math.abs(range.vsAverage ?? 0)}% от обычного
-          </span>
-        )}
-      </div>
-    </div>
+function weekDateLabels(fetchedAt: number, timeZone: string): string[] {
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(fetchedAt);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((entry) => entry.type === type)?.value);
+  const formatter = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+  });
+  // Недельный ответ заканчивается днём запроса в часовом поясе ребёнка.
+  return Array.from({ length: 7 }, (_, index) =>
+    formatter.format(Date.UTC(part('year'), part('month') - 1, part('day') - 6 + index)),
   );
 }
 
-// ─── Chart ──────────────────────────────────────────────────────────────
+function hourLabel(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
 
-function Chart({ range, tab }: { range: UsageRangeDto; tab: RangeTab }): ReactElement {
-  const max = Math.max(1, ...range.byHour);
-  const isWeek = tab === 'week';
-  // Подпись для столбца: "HH:00" или "День N"
-  const labelFor = (idx: number): string => (isWeek ? `День ${idx + 1}` : `${idx}:00`);
+function Chart({
+  seconds,
+  isWeek,
+  timeZone,
+  fetchedAt,
+}: {
+  seconds: number[];
+  isWeek: boolean;
+  timeZone: string;
+  fetchedAt: number;
+}): ReactElement {
+  const [selected, setSelected] = useState<number | null>(null);
+  const max = Math.max(...seconds);
+  const active = selected !== null && seconds[selected] > 0 ? selected : seconds.indexOf(max);
+  const weekLabels = isWeek ? weekDateLabels(fetchedAt, timeZone) : [];
+  const labelFor = (index: number) =>
+    isWeek ? weekLabels[index] : `${hourLabel(index)}–${hourLabel(index + 1)}`;
+  const valueFor = (index: number) => {
+    const value = seconds[index];
+    const remainder = value % 60;
+    const duration =
+      value >= 60 && remainder > 0
+        ? `${fmtMinutes(value - remainder)} ${remainder} сек`
+        : fmtMinutes(value);
+    return `${labelFor(index)} · ${duration}`;
+  };
+
   return (
-    <div className="mt-4 rounded-2xl border border-border bg-card p-4">
-      <p className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {isWeek ? 'Минут по дням' : 'Минут по часам'}
-      </p>
-      <div className="flex h-32 items-end gap-1 border-b border-border/40">
-        {range.byHour.map((sec, idx) => {
-          const ratio = sec / max;
-          const min = Math.round(sec / 60);
-          const isEmpty = sec === 0;
-          // Активные часы — нормальная высота (минимум 6% для видимости).
-          // Пустые часы — одна-пиксельная серая «база», чтобы visually отделять
-          // ось от активных столбцов и не создавать ложное впечатление активности.
-          const heightPct = isEmpty ? 0 : Math.max(6, ratio * 100);
-          return (
-            <div
-              key={idx}
-              className="group relative flex flex-1 items-end"
-              title={`${labelFor(idx)} — ${isEmpty ? 'нет активности' : `${min} мин`}`}
-            >
-              {isEmpty ? (
-                <div className="h-px w-full bg-muted-foreground/30" aria-hidden />
-              ) : (
-                <div
-                  className="w-full rounded-t bg-blue-500 transition-colors hover:bg-blue-400"
-                  style={{ height: `${heightPct}%` }}
+    <figure className="mt-4 border-t border-border pt-3">
+      <figcaption className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+        <span className="text-muted-foreground">
+          {isWeek ? 'Использование по дням' : 'Использование по часам'}
+        </span>
+        <span className="font-medium tabular-nums text-foreground">{valueFor(active)}</span>
+      </figcaption>
+      <div
+        className={`flex h-28 items-end border-b border-border ${isWeek ? 'gap-2' : 'gap-0.5 sm:gap-1'}`}
+      >
+        {seconds.map((sec, idx) => (
+          <div key={idx} className="flex h-full min-w-0 flex-1 items-end">
+            {sec === 0 ? (
+              <span className="h-px w-full bg-muted-foreground/30" aria-hidden />
+            ) : (
+              <button
+                type="button"
+                aria-label={valueFor(idx)}
+                aria-pressed={idx === active}
+                onClick={() => setSelected(idx)}
+                onFocus={() => setSelected(idx)}
+                className="group flex h-full w-full items-end rounded-t focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <span
+                  aria-hidden
+                  className={`w-full rounded-t ${idx === active ? 'bg-blue-500' : 'bg-blue-500/60 group-hover:bg-blue-500'}`}
+                  style={{ height: `${Math.max(6, (sec / max) * 100)}%` }}
                 />
-              )}
-            </div>
-          );
-        })}
+              </button>
+            )}
+          </div>
+        ))}
       </div>
-      {!isWeek && (
-        <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-          <span>0</span>
-          <span>6</span>
-          <span>12</span>
-          <span>18</span>
-          <span>24</span>
-        </div>
-      )}
-    </div>
+      <div
+        aria-hidden
+        className={`mt-1 flex text-[10px] tabular-nums text-muted-foreground ${isWeek ? 'gap-2' : 'justify-between'}`}
+      >
+        {isWeek
+          ? weekLabels.map((label) => (
+              <span key={label} className="min-w-0 flex-1 text-center">
+                {label}
+              </span>
+            ))
+          : [0, 6, 12, 18, 24].map((hour) => <span key={hour}>{hourLabel(hour)}</span>)}
+      </div>
+    </figure>
   );
 }
 
 // ─── Category chips ─────────────────────────────────────────────────────
 
 function CategoryChips({ byCategory }: { byCategory: Record<AppCategory, number> }): ReactElement {
-  const items = CATEGORY_ORDER.filter((c) => byCategory[c] > 0).map((c) => ({
-    cat: c,
-    label: CATEGORY_LABELS[c],
-    seconds: byCategory[c],
-  }));
-  if (items.length === 0) {
-    return (
-      <div className="mt-4 rounded-2xl border border-dashed border-border bg-card/50 p-5 text-sm text-muted-foreground">
-        Нет данных о категориях. Если ребёнок только что установил приложение — статистика появится
-        в течение 15 минут.
-      </div>
-    );
-  }
+  const items = (Object.keys(CATEGORY_LABELS) as AppCategory[])
+    .filter((category) => byCategory[category] > 0)
+    .sort((a, b) => byCategory[b] - byCategory[a]);
   return (
     <div className="mt-4 flex flex-wrap gap-2">
-      {items.map((it) => (
+      {items.map((category) => (
         <span
-          key={it.cat}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-sm"
+          key={category}
+          className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm"
         >
-          <span className="font-medium text-foreground">{it.label}</span>
-          <span className="text-xs text-muted-foreground">{fmtMinutes(it.seconds)}</span>
+          <span className="font-medium text-foreground">{CATEGORY_LABELS[category]}</span>
+          <span className="text-xs text-muted-foreground">{fmtMinutes(byCategory[category])}</span>
         </span>
       ))}
     </div>
@@ -395,7 +454,7 @@ function BlockButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60"
+      className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60"
     >
       <Lock className="h-4 w-4" />
       Заблокировать приложения

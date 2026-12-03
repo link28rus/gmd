@@ -154,7 +154,7 @@ describe('Возвращение контроля приложений', () => {
 
     render(<ParentalControlClient childId="child" />);
     expect(screen.getByText(/12 мин/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Неделя' }));
+    fireEvent.click(screen.getByRole('button', { name: '7 дней' }));
     expect(screen.queryByText(/12 мин/)).not.toBeInTheDocument();
     expect(screen.queryByRole('meter')).not.toBeInTheDocument();
     expect(screen.getByText('YouTube')).toBeInTheDocument();
