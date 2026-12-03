@@ -309,6 +309,8 @@ class MainActivity : FlutterActivity() {
                     "isAccessibilityServiceEnabled" -> result.success(AppControlNative.isAccessibilityServiceEnabled(this))
                     "openUsageStatsSettings" -> { AppControlNative.openUsageStatsSettings(this); result.success(null) }
                     "openAccessibilitySettings" -> { AppControlNative.openAccessibilitySettings(this); result.success(null) }
+                    "getMediaPauseAccessStatus" -> result.success(MediaPauseAccess.status(this))
+                    "openMediaPauseAccessSettings" -> result.success(MediaPauseAccess.openSettings(this))
                     "openAppDetailsSettings" -> { AppControlNative.openAppDetailsSettings(this); result.success(null) }
                     "scheduleAll" -> { AppControlScheduler.scheduleAll(this); AppControlScheduler.syncNow(this); result.success(null) }
                     "runUsageNow" -> { AppControlScheduler.runUsageNow(this); result.success(null) }

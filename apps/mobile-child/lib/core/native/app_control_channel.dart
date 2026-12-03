@@ -26,6 +26,15 @@ class AppControlChannel {
   static Future<void> runInstalledAppsNow() =>
       _ch.invokeMethod<void>('runInstalledAppsNow');
 
+  /// Статус разового доступа к управлению медиаплеером для паузы YouTube.
+  static Future<String> getMediaPauseAccessStatus() async =>
+      await _ch.invokeMethod<String>('getMediaPauseAccessStatus') ??
+      'unsupported';
+
+  /// Открывает системный экран предоставления доступа к уведомлениям.
+  static Future<bool> openMediaPauseAccessSettings() async =>
+      await _ch.invokeMethod<bool>('openMediaPauseAccessSettings') ?? false;
+
   /// Задача #61: one-shot consume флага «первый запуск после обновления APK».
   /// Native [PostUpdateGuard] детектит смену versionCode в `MainActivity.onCreate`
   /// и выставляет flag pending=true. Этот метод возвращает [PostUpdateInfo]

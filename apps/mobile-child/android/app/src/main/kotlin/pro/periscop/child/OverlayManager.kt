@@ -1,6 +1,5 @@
 package pro.periscop.child
 
-import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -18,7 +17,7 @@ object OverlayManager {
         }
         return try {
             // Приложение уходит в background: экран отдыха не начисляется игре.
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            service.openHomeForBlock()
             val box = BlockOverlayView(service, onHome = service::dismissToHome, onCall = {
                 service.dismissBlock()
                 try { service.startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { service.dismissToHome() }

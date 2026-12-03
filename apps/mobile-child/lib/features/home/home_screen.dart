@@ -11,6 +11,7 @@ import 'activity_recognition_banner.dart';
 import 'home_controller.dart';
 import 'home_status_row.dart';
 import 'location_profile_indicator.dart';
+import 'media_pause_access_row.dart';
 import 'microphone_permission_guard.dart';
 import 'permission_health_banner.dart';
 import 'post_update_rescue.dart';
@@ -430,6 +431,7 @@ class _AppStatus extends StatelessWidget {
           const PermissionHealthBanner(),
           const ProtectionBanner(),
           const ActivityRecognitionBanner(),
+          const MediaPauseAccessRow(),
           const UpdateBanner(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 6, 16, 4),

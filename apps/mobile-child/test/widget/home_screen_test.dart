@@ -21,6 +21,7 @@ class _MockDio extends Mock implements Dio {}
 class _MockStorage extends Mock implements SecureStorageService {}
 
 const _dialer = MethodChannel('pro.periscop.child/dialer');
+const _appControl = MethodChannel('pro.periscop.child/app_control');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -50,7 +51,12 @@ void main() {
       return null;
     });
     mockChannel('pro.periscop.child/app_control', (call) async {
-      return call.method == 'consumePostUpdateFlag' ? null : true;
+      return switch (call.method) {
+        'consumePostUpdateFlag' => null,
+        'getMediaPauseAccessStatus' => 'unsupported',
+        'openMediaPauseAccessSettings' => true,
+        _ => true,
+      };
     });
     mockChannel('pro.periscop.child/protection', (_) async => true);
     when(
@@ -340,6 +346,118 @@ void main() {
       find.text('Не удалось открыть приложение «Телефон»'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('media pause access row is hidden when unsupported or granted', (
+    tester,
+  ) async {
+    var status = 'unsupported';
+    mockChannel(_appControl.name, (call) async {
+      if (call.method == 'getMediaPauseAccessStatus') return status;
+      if (call.method == 'consumePostUpdateFlag') return null;
+      return true;
+    });
+    await openHome(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ к уведомлениям'), findsNothing);
+
+    status = 'required';
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ к уведомлениям'), findsOneWidget);
+
+    status = 'granted';
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ к уведомлениям'), findsNothing);
+  });
+
+  testWidgets('media pause access row stays hidden on platform error', (
+    tester,
+  ) async {
+    mockChannel(_appControl.name, (call) async {
+      if (call.method == 'getMediaPauseAccessStatus') {
+        throw PlatformException(code: 'unavailable');
+      }
+      if (call.method == 'consumePostUpdateFlag') return null;
+      return true;
+    });
+    await openHome(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ к уведомлениям'), findsNothing);
+  });
+
+  testWidgets('media pause access hides on missing native implementation', (
+    tester,
+  ) async {
+    mockChannel(_appControl.name, (call) async {
+      if (call.method == 'getMediaPauseAccessStatus') {
+        throw MissingPluginException('status unavailable');
+      }
+      if (call.method == 'consumePostUpdateFlag') return null;
+      return true;
+    });
+    await openHome(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ к уведомлениям'), findsNothing);
+  });
+
+  testWidgets('media pause access prompts and opens settings only on accept', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    mockChannel(_appControl.name, (call) async {
+      calls.add(call.method);
+      return switch (call.method) {
+        'getMediaPauseAccessStatus' => 'required',
+        'openMediaPauseAccessSettings' => true,
+        'consumePostUpdateFlag' => null,
+        _ => true,
+      };
+    });
+    await openHome(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ к уведомлениям'), findsOneWidget);
+    await tester.ensureVisible(find.text('Доступ к уведомлениям'));
+    await tester.tap(find.text('Доступ к уведомлениям'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Приложение не читает сообщения'),
+      findsOneWidget,
+    );
+    expect(calls, isNot(contains('openMediaPauseAccessSettings')));
+    await tester.tap(find.text('Не сейчас'));
+    await tester.pumpAndSettle();
+    expect(calls, isNot(contains('openMediaPauseAccessSettings')));
+
+    await tester.tap(find.text('Доступ к уведомлениям'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Открыть настройки'));
+    await tester.pumpAndSettle();
+    expect(calls, contains('openMediaPauseAccessSettings'));
+  });
+
+  testWidgets('missing settings implementation shows a short message', (
+    tester,
+  ) async {
+    mockChannel(_appControl.name, (call) async {
+      if (call.method == 'getMediaPauseAccessStatus') return 'required';
+      if (call.method == 'openMediaPauseAccessSettings') {
+        throw MissingPluginException('settings unavailable');
+      }
+      if (call.method == 'consumePostUpdateFlag') return null;
+      return true;
+    });
+    await openHome(tester);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Доступ к уведомлениям'));
+    await tester.tap(find.text('Доступ к уведомлениям'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Открыть настройки'));
+    await tester.pumpAndSettle();
+    expect(find.text('Не удалось открыть настройки доступа'), findsOneWidget);
   });
 
   testWidgets('long press on update row opens diagnostics', (tester) async {

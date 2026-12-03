@@ -1,6 +1,7 @@
 package pro.periscop.child
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -62,10 +63,23 @@ class PeriscopAccessibilityService: AccessibilityService() {
             OverlayManager.hide(this)
             return
         }
-        if (!OverlayManager.show(this, screen)) performGlobalAction(GLOBAL_ACTION_HOME)
+        if (!OverlayManager.show(this, screen)) openHomeForBlock()
     }
     fun dismissBlock() { foreground.clear(System.currentTimeMillis()); OverlayManager.hide(this) }
-    fun dismissToHome() { dismissBlock(); performGlobalAction(GLOBAL_ACTION_HOME) }
+    fun dismissToHome() { dismissBlock(); openHomeForBlock() }
+
+    internal fun openHomeForBlock() {
+        // Автоматическая блокировка не должна запускать переход плеера в PiP как нажатие Home.
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        try {
+            startActivity(home)
+        } catch (_: ActivityNotFoundException) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        } catch (_: SecurityException) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+    }
     override fun onInterrupt() { OverlayManager.hide(this) }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
