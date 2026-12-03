@@ -430,6 +430,10 @@ model ChildDevice {
   // показывает «нет данных».
   timezone           String?
 
+  // Подтверждение применённого снимка (изолировано хешем привязки).
+  appControlStatus   Json?
+  usageReportedAt    DateTime?
+
   // v0.60: настройки журнала приложения (DiagConfig — состав отправляемого
   // журнала, подробный режим, logcat/снимок, автоотправка). null = значения
   // по умолчанию; нормализация — diag/diag-config.ts. Телефон получает их
@@ -449,13 +453,46 @@ model ChildDevice {
   audioSessions AudioSession[]
   installedApps InstalledApp[]
   usageBuckets  UsageBucket[]
+  usageWindows  UsageWindow[]
   appRules      AppRule[]
   blockSessions BlockSession[]
   appBlockSchedules AppBlockSchedule[]
   diagUploads   DiagLogUpload[]
   retiredTokens ChildDeviceRetiredToken[]
+  permissionState ChildDevicePermissionState?
+  permissionAlerts PermissionAlert[]
 
   @@map("child_devices")
+}
+
+// Хеш привязки отделяет состояние старого телефона при переиспользовании ChildDevice.
+model ChildDevicePermissionState {
+  childDeviceId String      @id
+  bindingHash   String
+  sequence      BigInt
+  permissions   Json
+  lastKnown     Json?
+  reportedAt    DateTime    @default(now())
+  childDevice   ChildDevice @relation(fields: [childDeviceId], references: [id], onDelete: Cascade)
+
+  @@map("child_device_permission_states")
+}
+
+// Отдельная доставка на устройство: успешные получатели повторно не оповещаются.
+model PermissionAlert {
+  id             String      @id @default(cuid())
+  childDeviceId  String
+  bindingHash    String
+  parentDeviceId String
+  permissions    Json
+  createdAt      DateTime    @default(now())
+  retryAt        DateTime    @default(now())
+  leaseUntil     DateTime?
+  completedAt    DateTime?
+  childDevice    ChildDevice @relation(fields: [childDeviceId], references: [id], onDelete: Cascade)
+
+  @@index([completedAt, retryAt])
+  @@map("permission_alerts")
 }
 
 // v0.85: токены, выданные этой записи устройства раньше. Новая привязка
@@ -718,6 +755,7 @@ model Zone {
   // v0.64.0: зона для всех детей семьи, включая будущих. Явные назначения
   // (assignments) при этом пустые.
   allChildren Boolean @default(false)
+  blockApps   Boolean @default(false)
   // v0.65.0: IANA-пояс зоны (из браузера родителя при сохранении) — для
   // расписания и срока «не пришёл». Обязателен, если задано одно из них.
   timezone           String?
@@ -923,7 +961,8 @@ model AppIcon {
 }
 
 // Часовой bucket использования приложения. Ровно один rec на каждую
-// (child, local-date, hour, package). UPSERT при POST /child/usage-reports.
+// (child, sourceId, local-date, hour, package). Накопительный вклад привязки/периода;
+// итог по приложению = сумма вкладов. POST /child/usage-reports сохраняет максимум.
 // Retention 30 дней — pg_cron job (см. infra/postgres/init/).
 //
 // `seconds` агрегируется на child'е: child queryEvents UsageStats, считает
@@ -935,13 +974,28 @@ model UsageBucket {
   date          DateTime @db.Date  // local-date в TZ ребёнка (см. ChildDevice.timezone)
   hour          Int                // 0..23
   packageName   String
+  sourceId      String @default("legacy") // Вклад привязки и непрерывного периода часового пояса.
   seconds       Int                // суммарно в этом часе
 
   childDevice ChildDevice @relation(fields: [childDeviceId], references: [id], onDelete: Cascade)
 
-  @@unique([childDeviceId, date, hour, packageName])
+  @@unique([childDeviceId, sourceId, date, hour, packageName], map: "usage_buckets_device_source_date_hour_package_key")
   @@index([childDeviceId, date])
   @@map("usage_buckets")
+}
+
+// Завершённое 15-минутное окно UTC. Пустой массив означает, что сбор работал,
+// но приложений на экране не было. Отрезки: [packageName, fromMs, toMs] от startAt.
+model UsageWindow {
+  childDeviceId String
+  startAt       DateTime
+  segments      Json
+
+  childDevice ChildDevice @relation(fields: [childDeviceId], references: [id], onDelete: Cascade)
+
+  @@id([childDeviceId, startAt])
+  @@index([startAt])
+  @@map("usage_windows")
 }
 
 // ─── Phase 6.2 (v0.39): App Blocking Core ──────────────────────────────────
@@ -1022,6 +1076,7 @@ model BlockSession {
   endsAt            DateTime          // = startedAt + durationMin
   endedAt           DateTime?         // фактическое окончание (early stop / expired)
   endReason         BlockEndReason?
+  reason            String?          @db.VarChar(80) // Сообщение родителя на экране паузы.
 
   childDevice ChildDevice @relation(fields: [childDeviceId], references: [id], onDelete: Cascade)
   createdByUser User      @relation(fields: [createdByUserId], references: [id])

@@ -1,6 +1,7 @@
 package pro.periscop.child
 
 import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -14,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 // `periscop_bg_location_engine`), чтобы локации продолжали приходить после закрытия
 // UI, убийства процесса системой и ребута (см. BootReceiver).
 private const val UI_METHOD_CHANNEL = "pro.periscop.child/location"
+private const val DIALER_METHOD_CHANNEL = "pro.periscop.child/dialer"
 private const val PROTECTION_METHOD_CHANNEL = "pro.periscop.child/protection"
 // Задача #61: флаг «первый запуск после обновления APK». Имя канала историческое
 // (v0.38 screen-time) — блокировка и экранное время временно отключены в v0.58.0.
@@ -96,6 +98,9 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         AppUpdater.uiVisible = true
+        AppControlScheduler.reportPermissionsNow(this)
+        AppControlScheduler.syncNow(this)
+        AppControlScheduler.runUsageNow(this)
     }
 
     override fun onPause() {
@@ -114,6 +119,24 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
 
         AppUpdater.registerChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DIALER_METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openDialer" -> {
+                        val opened = try {
+                            startActivity(Intent(Intent.ACTION_DIAL))
+                            true
+                        } catch (_: ActivityNotFoundException) {
+                            false
+                        } catch (_: SecurityException) {
+                            false
+                        }
+                        result.success(opened)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UI_METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -252,7 +275,7 @@ class MainActivity : FlutterActivity() {
                         DiagLog.write(
                             this,
                             "native",
-                            "saveNativeCreds: token=${token?.take(6)}… base=$baseUrl",
+                            "saveNativeCreds: tokenPresent=${!token.isNullOrEmpty()} base=$baseUrl",
                         )
                         // v0.38 Phase 6.1: после claim'а запускаем periodic workers.
                         // Идемпотентно (KEEP) — если уже стояли, ничего не меняется.
@@ -261,6 +284,8 @@ class MainActivity : FlutterActivity() {
                             ChildRealtimeClient.restart(this)
                             try {
                                 AppControlScheduler.scheduleAll(this)
+                                AppControlScheduler.reportPermissionsNow(this)
+                                AppControlScheduler.syncNow(this)
                             } catch (e: Throwable) {
                                 DiagLog.write(this, "native", "scheduleAll after creds failed: ${e.message}")
                             }
@@ -276,11 +301,20 @@ class MainActivity : FlutterActivity() {
         // иначе POLL-команда START_AUDIO в фоне падает с MissingPluginException.
         SoundAroundChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
 
-        // Канал app_control: после отключения блокировки и экранного времени
-        // (v0.58.0) в нём остался только флаг «первый запуск после обновления».
+        // UI-канал разрешений и фоновой синхронизации контроля приложений.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_CONTROL_METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "hasUsageStatsPermission" -> result.success(AppControlNative.hasUsageStatsPermission(this))
+                    "isAccessibilityServiceEnabled" -> result.success(AppControlNative.isAccessibilityServiceEnabled(this))
+                    "openUsageStatsSettings" -> { AppControlNative.openUsageStatsSettings(this); result.success(null) }
+                    "openAccessibilitySettings" -> { AppControlNative.openAccessibilitySettings(this); result.success(null) }
+                    "getMediaPauseAccessStatus" -> result.success(MediaPauseAccess.status(this))
+                    "openMediaPauseAccessSettings" -> result.success(MediaPauseAccess.openSettings(this))
+                    "openAppDetailsSettings" -> { AppControlNative.openAppDetailsSettings(this); result.success(null) }
+                    "scheduleAll" -> { AppControlScheduler.scheduleAll(this); AppControlScheduler.syncNow(this); result.success(null) }
+                    "runUsageNow" -> { AppControlScheduler.runUsageNow(this); result.success(null) }
+                    "runInstalledAppsNow" -> { AppControlScheduler.runInstalledAppsNow(this); result.success(null) }
                     // Задача #61: one-shot consume флага «первый запуск после
                     // обновления APK». Возвращает map {fromVersionName, toVersionName}
                     // если флаг был выставлен (PostUpdateGuard детектит смену

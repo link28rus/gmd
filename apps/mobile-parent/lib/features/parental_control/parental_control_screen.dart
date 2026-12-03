@@ -52,7 +52,6 @@ class _ParentalControlScreenState extends ConsumerState<ParentalControlScreen> {
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Theme.of(context).colorScheme.surface)
       ..setOnConsoleMessage((msg) {
         debugPrint('Periscop-WV [${msg.level.name}] ${msg.message}');
       })
@@ -112,6 +111,12 @@ class _ParentalControlScreenState extends ConsumerState<ParentalControlScreen> {
       platform.setMediaPlaybackRequiresUserGesture(false);
     }
     _load(session);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _controller.setBackgroundColor(Theme.of(context).colorScheme.surface);
   }
 
   /// Актуальный токен вместо замороженного в `authSessionProvider` (см. тот же

@@ -32,6 +32,7 @@ import {
 } from '@/lib/api/app-control';
 import {
   useActiveBlock,
+  useAppControlStatus,
   useAppRules,
   useDeleteSchedule,
   useInstalledApps,
@@ -44,9 +45,16 @@ import {
 import { ApiError } from '@/lib/api/client';
 import { BlockDialog } from '@/components/children/block-dialog';
 import { ScheduleDialog } from '@/components/children/schedule-dialog';
+import { ChildAvatar } from '@/components/avatar/child-avatar';
 import { useChildren } from '@/lib/hooks/use-children';
 
 type RangeTab = 'today' | 'yesterday' | 'week';
+
+const RANGE_LABELS: Record<RangeTab, string> = {
+  yesterday: 'Вчера',
+  today: 'Сегодня',
+  week: '7 дней',
+};
 
 const CATEGORY_LABELS: Record<AppCategory, string> = {
   social: 'Соцсети',
@@ -62,20 +70,6 @@ const CATEGORY_LABELS: Record<AppCategory, string> = {
   other: 'Другое',
 };
 
-const CATEGORY_ORDER: AppCategory[] = [
-  'social',
-  'messengers',
-  'video',
-  'games',
-  'browsers',
-  'education',
-  'music',
-  'navigation',
-  'shopping',
-  'system',
-  'other',
-];
-
 function fmtMinutes(seconds: number): string {
   if (seconds < 60) return `${seconds} сек`;
   const min = Math.round(seconds / 60);
@@ -85,14 +79,14 @@ function fmtMinutes(seconds: number): string {
   return m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
 }
 
-function ymdInTz(date: Date): string {
-  // Используем локальное время браузера парента — backend сравнивает с TZ ребёнка
-  // только при default-today; явно переданный date просто берётся как DATE.
-  // На v0.38 показываем «Сегодня в TZ родителя» (упрощение для MVP).
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function supportedTimeZone(timeZone: string): string | null {
+  try {
+    new Intl.DateTimeFormat('ru-RU', { timeZone });
+    return timeZone;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }
 
 export default function ParentalControlClient({
@@ -111,19 +105,12 @@ export default function ParentalControlClient({
   const [tab, setTab] = useState<RangeTab>('today');
   const [blockDialogOpen, setBlockDialogOpen] = useState(false);
 
-  // Считаем дату для запроса usage. Today — backend default; yesterday/week —
-  // явная дата.
-  const queryParams = useMemo(() => {
-    const now = new Date();
-    if (tab === 'today') return { range: 'day' as const, date: undefined };
-    if (tab === 'yesterday') {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 1);
-      return { range: 'day' as const, date: ymdInTz(d) };
-    }
-    return { range: 'week' as const, date: ymdInTz(now) };
-  }, [tab]);
-
+  const statusQ = useAppControlStatus(childId);
+  // Даты определяет сервер по часовому поясу ребёнка.
+  const queryParams = {
+    range: tab === 'week' ? ('week' as const) : ('day' as const),
+    date: tab === 'yesterday' ? 'yesterday' : undefined,
+  };
   const usageQ = useUsage(childId, queryParams.range, queryParams.date);
   const appsQ = useInstalledApps(childId);
   const activeBlockQ = useActiveBlock(childId);
@@ -133,23 +120,27 @@ export default function ParentalControlClient({
   const apps = appsQ.data?.apps ?? [];
   const activeBlock = activeBlockQ.data ?? null;
   const rules = rulesQ.data?.rules ?? [];
+  const lastReport = statusQ.data?.usageReportedAt;
+  const deviceTimeZone = statusQ.data?.timezone;
+  const timeZone = useMemo(() => supportedTimeZone(deviceTimeZone ?? 'UTC'), [deviceTimeZone]);
 
-  // Имя ребёнка для диалога — берём из useChildren (cached одним fetch'ем для
-  // всего кабинета). Если ещё не загружено или не нашлось — fallback «ребёнка».
   const childrenQ = useChildren();
-  const childName = useMemo(() => {
-    const c = childrenQ.data?.children.find((x) => x.id === childId);
-    return c?.name ?? 'ребёнка';
-  }, [childrenQ.data, childId]);
+  const child = childrenQ.data?.children.find((item) => item.id === childId);
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
-      <div className="mb-6 flex items-center gap-3">
+    <div className="mx-auto max-w-3xl px-4 pb-6 pt-2 sm:px-6">
+      <header
+        className={
+          onBack
+            ? 'mb-3 flex items-center gap-3 py-3'
+            : 'sticky top-0 z-10 -mx-4 mb-3 flex items-center gap-3 border-b border-border bg-background px-4 py-3 sm:-mx-6 sm:px-6'
+        }
+      >
         {onBack ? (
           <button
             type="button"
             onClick={onBack}
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
             title="Закрыть"
             aria-label="Закрыть"
           >
@@ -158,42 +149,136 @@ export default function ParentalControlClient({
         ) : (
           <Link
             href="/cabinet"
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted"
             title="Назад"
+            aria-label="Назад"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
         )}
-        <h1 className="text-2xl font-semibold text-foreground">Родительский контроль</h1>
-      </div>
+        {!onBack && child && (
+          <div aria-hidden>
+            <ChildAvatar
+              name={child.name}
+              avatarKey={child.avatarKey}
+              childId={child.id}
+              size={40}
+            />
+          </div>
+        )}
+        <h1 className="min-w-0 font-semibold text-foreground">
+          <span className={onBack ? 'text-xl' : 'block text-sm font-medium text-muted-foreground'}>
+            Родительский контроль
+          </span>
+          {/* В WebView имя закреплено в нативной шапке приложения. */}
+          {!onBack && child && <span className="block break-words text-xl">{child.name}</span>}
+        </h1>
+      </header>
 
       {/* v0.39: активная блокировка показывается всегда (не зависит от таб'а) */}
-      {activeBlock && <ActiveBlockCard childId={childId} session={activeBlock} />}
-
-      <Tabs tab={tab} onChange={setTab} />
-
-      {usageQ.isPending && (
-        <p className="mt-6 text-sm text-muted-foreground">Загрузка статистики…</p>
+      {statusQ.isPending && (
+        <p className="mb-4 text-sm text-muted-foreground">Проверяем состояние защиты…</p>
       )}
-      {usageQ.isError && (
-        <p className="mt-6 text-sm text-red-600">
-          Не удалось загрузить статистику:{' '}
-          {usageQ.error instanceof Error ? usageQ.error.message : 'ошибка'}
+      {statusQ.isError && (
+        <p role="alert" className="mb-4 text-sm text-amber-700">
+          Не удалось проверить защиту. Состояние блокировки неизвестно.
         </p>
       )}
-
-      {range && <SummaryCard range={range} tab={tab} />}
-      {range && <Chart range={range} tab={tab} />}
-      {range && <CategoryChips byCategory={range.byCategory} />}
-
-      {/* v0.39: рабочая кнопка «Заблокировать». Если блок уже активен —
-          скрываем (управление сверху на ActiveBlockCard). */}
-      {!activeBlock && (
-        <BlockButton disabled={appsQ.isPending} onClick={() => setBlockDialogOpen(true)} />
+      {statusQ.data && (
+        <div className="mb-4 rounded-xl border border-border p-4 text-sm" role="status">
+          <p>
+            {statusQ.data.reportedAt === null
+              ? 'Откройте обновлённый Перископ на телефоне ребёнка и включите блокировку и статистику в настройках.'
+              : statusQ.data.accessibility === false
+                ? 'Блокировка на телефоне выключена. Включите «Блокировка приложений» в настройках Перископа ребёнка.'
+                : statusQ.data.applied
+                  ? 'Правила применены на телефоне ребёнка'
+                  : 'Ожидаем подтверждение правил с телефона ребёнка'}
+          </p>
+        </div>
+      )}
+      {activeBlock && (
+        <ActiveBlockCard
+          childId={childId}
+          session={activeBlock}
+          applied={statusQ.data?.applied === true}
+        />
       )}
 
+      {!activeBlock && (
+        <BlockButton
+          disabled={
+            appsQ.isPending || !statusQ.data?.reportedAt || statusQ.data.accessibility !== true
+          }
+          onClick={() => setBlockDialogOpen(true)}
+        />
+      )}
+
+      <section
+        aria-labelledby="screen-time-title"
+        className="mt-5 rounded-2xl border border-border bg-card p-4 sm:p-5"
+      >
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="screen-time-title" className="text-lg font-semibold text-foreground">
+            Экранное время
+          </h2>
+          {lastReport && (
+            <p className="text-xs text-muted-foreground">
+              Последний отчёт ·{' '}
+              <time dateTime={lastReport}>
+                {new Date(lastReport).toLocaleString('ru-RU', {
+                  timeZone: timeZone ?? 'UTC',
+                  day: 'numeric',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  timeZoneName: 'short',
+                })}
+              </time>
+            </p>
+          )}
+        </div>
+        <Tabs tab={tab} onChange={setTab} />
+        {statusQ.data?.usageStats === false && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Доступ к статистике выключен. Новые данные не собираются.
+          </p>
+        )}
+        {(usageQ.isPending || (statusQ.isPending && range?.totalSeconds === 0)) && (
+          <p className="mt-4 text-sm text-muted-foreground">Загрузка статистики…</p>
+        )}
+        {usageQ.isError && (
+          <p role="alert" className="mt-4 text-sm text-red-600">
+            Не удалось загрузить статистику
+          </p>
+        )}
+        {range && range.totalSeconds > 0 && (
+          <>
+            <p className="mt-4 text-sm text-muted-foreground">Время в приложениях</p>
+            <p className="text-3xl font-semibold tabular-nums text-foreground">
+              {fmtMinutes(range.totalSeconds)}
+            </p>
+            <Chart
+              key={`${childId}-${tab}`}
+              seconds={range.byHour}
+              isWeek={tab === 'week'}
+              timeZone={timeZone}
+              fetchedAt={usageQ.dataUpdatedAt}
+            />
+            <CategoryChips byCategory={range.byCategory} />
+          </>
+        )}
+        {range?.totalSeconds === 0 && !statusQ.isPending && statusQ.data?.usageStats !== false && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            {lastReport === null
+              ? 'Статистика с телефона ещё не получена'
+              : 'За этот период нет записей'}
+          </p>
+        )}
+      </section>
+
       {/* v0.48: расписания автоблокировки (по дням и времени). */}
-      <SchedulesSection childId={childId} />
+      <SchedulesSection childId={childId} timezone={deviceTimeZone == null ? null : timeZone} />
 
       {/* v0.39.2: убрали отдельный AppsList — статистика и список приложений
           теперь в AppRulesSection (одна секция). */}
@@ -201,13 +286,14 @@ export default function ParentalControlClient({
         childId={childId}
         apps={apps}
         rules={rules}
-        usage={range ?? null}
+        usage={range?.byPackage}
+        tab={tab}
         loading={appsQ.isPending || rulesQ.isPending}
       />
 
       <BlockDialog
         childId={childId}
-        childName={childName}
+        childName={child?.name ?? 'ребёнка'}
         open={blockDialogOpen}
         onOpenChange={setBlockDialogOpen}
       />
@@ -218,135 +304,149 @@ export default function ParentalControlClient({
 // ─── Tabs ───────────────────────────────────────────────────────────────
 
 function Tabs({ tab, onChange }: { tab: RangeTab; onChange: (t: RangeTab) => void }): ReactElement {
-  const items: Array<{ key: RangeTab; label: string }> = [
-    { key: 'yesterday', label: 'Вчера' },
-    { key: 'today', label: 'Сегодня' },
-    { key: 'week', label: 'Неделя' },
-  ];
+  const items: RangeTab[] = ['today', 'yesterday', 'week'];
   return (
     <div className="inline-flex rounded-lg border border-border bg-card p-1">
       {items.map((it) => (
         <button
-          key={it.key}
+          key={it}
           type="button"
-          onClick={() => onChange(it.key)}
+          aria-pressed={tab === it}
+          onClick={() => onChange(it)}
           className={
-            'rounded-md px-4 py-1.5 text-sm font-medium transition-colors ' +
-            (tab === it.key
+            'rounded-md px-3 py-1.5 text-sm font-medium transition-colors sm:px-4 ' +
+            (tab === it
               ? 'bg-foreground text-background'
               : 'text-muted-foreground hover:text-foreground')
           }
         >
-          {it.label}
+          {RANGE_LABELS[it]}
         </button>
       ))}
     </div>
   );
 }
 
-// ─── Summary ────────────────────────────────────────────────────────────
+// ─── Chart ──────────────────────────────────────────────────────────────
 
-function SummaryCard({ range, tab }: { range: UsageRangeDto; tab: RangeTab }): ReactElement {
-  const showVs = tab === 'today' && range.vsAverage !== null;
-  return (
-    <div className="mt-6 rounded-2xl border border-border bg-card p-5">
-      <p className="text-sm text-muted-foreground">Время в приложениях</p>
-      <div className="mt-1 flex items-baseline gap-3">
-        <p className="text-4xl font-semibold text-foreground">
-          {range.totalSeconds === 0 ? '—' : fmtMinutes(range.totalSeconds)}
-        </p>
-        {showVs && (
-          <span
-            className={
-              'text-sm font-medium ' +
-              ((range.vsAverage ?? 0) > 0 ? 'text-orange-600' : 'text-emerald-600')
-            }
-          >
-            {(range.vsAverage ?? 0) > 0 ? '↑' : '↓'} {Math.abs(range.vsAverage ?? 0)}% от обычного
-          </span>
-        )}
-      </div>
-    </div>
+function weekDateLabels(fetchedAt: number, timeZone: string): string[] {
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(fetchedAt);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((entry) => entry.type === type)?.value);
+  const formatter = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+  });
+  // Недельный ответ заканчивается днём запроса в часовом поясе ребёнка.
+  return Array.from({ length: 7 }, (_, index) =>
+    formatter.format(Date.UTC(part('year'), part('month') - 1, part('day') - 6 + index)),
   );
 }
 
-// ─── Chart ──────────────────────────────────────────────────────────────
+function hourLabel(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
 
-function Chart({ range, tab }: { range: UsageRangeDto; tab: RangeTab }): ReactElement {
-  const max = Math.max(1, ...range.byHour);
-  const isWeek = tab === 'week';
-  // Подпись для столбца: "HH:00" или "День N"
-  const labelFor = (idx: number): string => (isWeek ? `День ${idx + 1}` : `${idx}:00`);
+function Chart({
+  seconds,
+  isWeek,
+  timeZone,
+  fetchedAt,
+}: {
+  seconds: number[];
+  isWeek: boolean;
+  timeZone: string | null;
+  fetchedAt: number;
+}): ReactElement {
+  const [selected, setSelected] = useState<number | null>(null);
+  const max = Math.max(...seconds);
+  const active = selected !== null && seconds[selected] > 0 ? selected : seconds.indexOf(max);
+  const weekLabels = isWeek && timeZone ? weekDateLabels(fetchedAt, timeZone) : null;
+  const labelFor = (index: number) =>
+    isWeek
+      ? (weekLabels?.[index] ?? `День ${index + 1}`)
+      : `${hourLabel(index)}–${hourLabel(index + 1)}`;
+  const valueFor = (index: number) => {
+    const value = seconds[index];
+    const remainder = value % 60;
+    const duration =
+      value >= 60 && remainder > 0
+        ? `${fmtMinutes(value - remainder)} ${remainder} сек`
+        : fmtMinutes(value);
+    return `${labelFor(index)} · ${duration}`;
+  };
+
   return (
-    <div className="mt-4 rounded-2xl border border-border bg-card p-4">
-      <p className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {isWeek ? 'Минут по дням' : 'Минут по часам'}
-      </p>
-      <div className="flex h-32 items-end gap-1 border-b border-border/40">
-        {range.byHour.map((sec, idx) => {
-          const ratio = sec / max;
-          const min = Math.round(sec / 60);
-          const isEmpty = sec === 0;
-          // Активные часы — нормальная высота (минимум 6% для видимости).
-          // Пустые часы — одна-пиксельная серая «база», чтобы visually отделять
-          // ось от активных столбцов и не создавать ложное впечатление активности.
-          const heightPct = isEmpty ? 0 : Math.max(6, ratio * 100);
-          return (
-            <div
-              key={idx}
-              className="group relative flex flex-1 items-end"
-              title={`${labelFor(idx)} — ${isEmpty ? 'нет активности' : `${min} мин`}`}
-            >
-              {isEmpty ? (
-                <div className="h-px w-full bg-muted-foreground/30" aria-hidden />
-              ) : (
-                <div
-                  className="w-full rounded-t bg-blue-500 transition-colors hover:bg-blue-400"
-                  style={{ height: `${heightPct}%` }}
+    <figure className="mt-4 border-t border-border pt-3">
+      <figcaption className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+        <span className="text-muted-foreground">
+          {isWeek ? 'Использование по дням' : 'Использование по часам'}
+        </span>
+        <span className="font-medium tabular-nums text-foreground">{valueFor(active)}</span>
+      </figcaption>
+      <div
+        className={`flex h-28 items-end border-b border-border ${isWeek ? 'gap-2' : 'gap-0.5 sm:gap-1'}`}
+      >
+        {seconds.map((sec, idx) => (
+          <div key={idx} className="flex h-full min-w-0 flex-1 items-end">
+            {sec === 0 ? (
+              <span className="h-px w-full bg-muted-foreground/30" aria-hidden />
+            ) : (
+              <button
+                type="button"
+                aria-label={valueFor(idx)}
+                aria-pressed={idx === active}
+                onClick={() => setSelected(idx)}
+                onFocus={() => setSelected(idx)}
+                className="group flex h-full w-full items-end rounded-t focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <span
+                  aria-hidden
+                  className={`w-full rounded-t ${idx === active ? 'bg-blue-500' : 'bg-blue-500/60 group-hover:bg-blue-500'}`}
+                  style={{ height: `${Math.max(6, (sec / max) * 100)}%` }}
                 />
-              )}
-            </div>
-          );
-        })}
+              </button>
+            )}
+          </div>
+        ))}
       </div>
-      {!isWeek && (
-        <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-          <span>0</span>
-          <span>6</span>
-          <span>12</span>
-          <span>18</span>
-          <span>24</span>
-        </div>
-      )}
-    </div>
+      <div
+        aria-hidden
+        className={`mt-1 flex text-[10px] tabular-nums text-muted-foreground ${isWeek ? 'gap-2' : 'justify-between'}`}
+      >
+        {isWeek
+          ? (weekLabels ?? seconds.map((_, index) => String(index + 1))).map((label) => (
+              <span key={label} className="min-w-0 flex-1 text-center">
+                {label}
+              </span>
+            ))
+          : [0, 6, 12, 18, 24].map((hour) => <span key={hour}>{hourLabel(hour)}</span>)}
+      </div>
+    </figure>
   );
 }
 
 // ─── Category chips ─────────────────────────────────────────────────────
 
 function CategoryChips({ byCategory }: { byCategory: Record<AppCategory, number> }): ReactElement {
-  const items = CATEGORY_ORDER.filter((c) => byCategory[c] > 0).map((c) => ({
-    cat: c,
-    label: CATEGORY_LABELS[c],
-    seconds: byCategory[c],
-  }));
-  if (items.length === 0) {
-    return (
-      <div className="mt-4 rounded-2xl border border-dashed border-border bg-card/50 p-5 text-sm text-muted-foreground">
-        Нет данных о категориях. Если ребёнок только что установил приложение — статистика появится
-        в течение 15 минут.
-      </div>
-    );
-  }
+  const items = (Object.keys(CATEGORY_LABELS) as AppCategory[])
+    .filter((category) => byCategory[category] > 0)
+    .sort((a, b) => byCategory[b] - byCategory[a]);
   return (
     <div className="mt-4 flex flex-wrap gap-2">
-      {items.map((it) => (
+      {items.map((category) => (
         <span
-          key={it.cat}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-sm"
+          key={category}
+          className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm"
         >
-          <span className="font-medium text-foreground">{it.label}</span>
-          <span className="text-xs text-muted-foreground">{fmtMinutes(it.seconds)}</span>
+          <span className="font-medium text-foreground">{CATEGORY_LABELS[category]}</span>
+          <span className="text-xs text-muted-foreground">{fmtMinutes(byCategory[category])}</span>
         </span>
       ))}
     </div>
@@ -367,7 +467,7 @@ function BlockButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60"
+      className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60"
     >
       <Lock className="h-4 w-4" />
       Заблокировать приложения
@@ -390,9 +490,11 @@ function BlockButton({
 function ActiveBlockCard({
   childId,
   session,
+  applied,
 }: {
   childId: string;
   session: BlockSessionDto;
+  applied: boolean;
 }): ReactElement {
   const [remainingMs, setRemainingMs] = useState<number>(
     Math.max(0, new Date(session.endsAt).getTime() - Date.now()),
@@ -422,12 +524,13 @@ function ActiveBlockCard({
     hour: '2-digit',
     minute: '2-digit',
   });
+  const status = applied ? 'Приложения заблокированы' : 'Блокировка ожидает подтверждения';
 
   function onStop(): void {
     if (stopBlock.isPending) return;
     stopBlock.mutate(session.sessionId, {
       onSuccess: () => {
-        toast.success('Блокировка снята');
+        toast.success('Команда снять блокировку отправлена на телефон');
       },
       onError: (err: unknown) => {
         if (err instanceof ApiError && err.code === 'session_not_found') {
@@ -443,25 +546,30 @@ function ActiveBlockCard({
 
   return (
     <div className="mb-6 overflow-hidden rounded-2xl border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30">
-      <div className="flex items-start gap-3 p-4">
-        <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">
-          <Lock className="h-5 w-5" aria-hidden />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold text-amber-900 dark:text-amber-200">
-            Приложения заблокированы
-          </p>
-          <p className="mt-0.5 text-sm text-amber-800 dark:text-amber-300">
-            Осталось {remainingMs > 0 ? countdown : 'почти 0'} · до {endsAtLocal}
-          </p>
+      <div className="flex flex-wrap items-start gap-3 p-4">
+        <div className="flex min-w-0 flex-1 basis-52 items-start gap-3">
+          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">
+            <Lock className="h-5 w-5" aria-hidden />
+          </div>
+          <div className="min-w-0">
+            <p className="break-words font-semibold text-amber-900 dark:text-amber-200">
+              {session.reason || status}
+            </p>
+            {session.reason && (
+              <p className="text-sm text-amber-800 dark:text-amber-300">{status}</p>
+            )}
+            <p className="mt-0.5 text-sm text-amber-800 dark:text-amber-300">
+              Осталось {remainingMs > 0 ? countdown : 'почти 0'} · до {endsAtLocal}
+            </p>
+          </div>
         </div>
         <button
           type="button"
           onClick={onStop}
           disabled={stopBlock.isPending}
-          className="inline-flex items-center gap-1.5 rounded-md border border-amber-400 bg-card px-3 py-1.5 text-sm font-medium text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-wait disabled:opacity-60 dark:border-amber-600 dark:text-amber-200 dark:hover:bg-amber-900/40"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-amber-500 bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-950 transition-colors hover:bg-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700 disabled:cursor-wait disabled:opacity-60 dark:bg-amber-900 dark:text-amber-50 dark:hover:bg-amber-800 dark:focus-visible:outline-amber-300"
         >
-          <Unlock className="h-3.5 w-3.5" />
+          <Unlock className="h-3.5 w-3.5" aria-hidden />
           {stopBlock.isPending ? 'Снимаем…' : 'Снять блок'}
         </button>
       </div>
@@ -534,12 +642,14 @@ function AppRulesSection({
   apps,
   rules,
   usage,
+  tab,
   loading,
 }: {
   childId: string;
   apps: InstalledAppDto[];
   rules: { packageName: string; mode: string; source: string }[];
-  usage: UsageRangeDto | null;
+  usage: UsageRangeDto['byPackage'] | undefined;
+  tab: RangeTab;
   loading: boolean;
 }): ReactElement {
   const upsert = useUpsertAppRule(childId);
@@ -558,17 +668,11 @@ function AppRulesSection({
     return map;
   }, [rules]);
 
-  // Время за выбранный диапазон (today/yesterday/week) — приходит в
-  // usage.byPackage. Map pkg → seconds используется и в карточке app, и в
-  // сортировке. Если usage ещё не загрузился — fallback на todaySeconds
-  // (актуально только для today; для yesterday/week — 0 пока ждём ответ).
-  const secondsByPkg = useMemo(() => {
-    const map = new Map<string, number>();
-    if (usage) {
-      for (const p of usage.byPackage) map.set(p.packageName, p.seconds);
-    }
-    return map;
-  }, [usage]);
+  const secondsByPkg = useMemo(
+    () => new Map(usage?.map(({ packageName, seconds }) => [packageName, seconds])),
+    [usage],
+  );
+  const useTodayFallback = tab === 'today' && !usage;
 
   // Собираем единый список: HARDCODED + все apps + любые rules без installed-app
   // (на случай если правило сохранено для удалённого app — пусть родитель
@@ -597,10 +701,7 @@ function AppRulesSection({
         mode = 'DEFAULT';
       }
 
-      // Активность за выбранный диапазон. Для today fallback на
-      // todaySeconds (если range ещё не пришёл). Для yesterday/week без
-      // ответа usage — 0.
-      const seconds = secondsByPkg.get(pkg) ?? (usage ? 0 : (a?.todaySeconds ?? 0));
+      const seconds = secondsByPkg.get(pkg) ?? (useTodayFallback ? (a?.todaySeconds ?? 0) : 0);
 
       out.push({
         packageName: pkg,
@@ -622,18 +723,16 @@ function AppRulesSection({
     for (const r of rules) push(r.packageName);
 
     return out;
-  }, [apps, appByPkg, rules, ruleByPkg, secondsByPkg, usage]);
+  }, [apps, appByPkg, rules, ruleByPkg, secondsByPkg, useTodayFallback]);
 
-  // Сортировка: hardcoded (системные неблокируемые) сверху → дальше по
-  // активности за выбранный диапазон (самые «горячие» первыми) → алфавитно
-  // среди приложений с одинаковыми (или нулевыми) секундами.
   const sortedItems = useMemo(() => {
     return [...items].sort((a, b) => {
-      if (a.hardcoded !== b.hardcoded) return a.hardcoded ? -1 : 1;
       if (b.seconds !== a.seconds) return b.seconds - a.seconds;
+      if (a.hardcoded !== b.hardcoded) return a.hardcoded ? -1 : 1;
       return a.appLabel.localeCompare(b.appLabel, 'ru');
     });
   }, [items]);
+  const maxSeconds = sortedItems[0]?.seconds ?? 0;
 
   // Применяем фильтры (search + tab)
   const filteredItems = useMemo(() => {
@@ -736,16 +835,24 @@ function AppRulesSection({
           {search ? 'Нет приложений по запросу.' : 'Список приложений пуст.'}
         </p>
       ) : (
-        <ul className="mt-3 space-y-2">
-          {filteredItems.map((it) => (
-            <AppRuleRow
-              key={it.packageName}
-              item={it}
-              onChangeMode={(m) => onChangeMode(it, m)}
-              busy={upsert.isPending}
-            />
-          ))}
-        </ul>
+        <div className="mt-3">
+          {maxSeconds > 0 && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              Время использования · {RANGE_LABELS[tab]}
+            </p>
+          )}
+          <ul className="space-y-2">
+            {filteredItems.map((it) => (
+              <AppRuleRow
+                key={it.packageName}
+                item={it}
+                maxSeconds={maxSeconds}
+                onChangeMode={(m) => onChangeMode(it, m)}
+                busy={upsert.isPending}
+              />
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
@@ -799,22 +906,24 @@ function RulesFilterTabs({
 
 function AppRuleRow({
   item,
+  maxSeconds,
   onChangeMode,
   busy,
 }: {
   item: RuleViewModel;
+  maxSeconds: number;
   onChangeMode: (mode: AppRuleMode) => void;
   busy: boolean;
 }): ReactElement {
   const proxiedIcon = rewriteIconUrl(item.iconUrl);
-  const timePart = item.seconds > 0 ? ` · ${fmtMinutes(item.seconds)}` : '';
+  const duration = item.seconds > 0 ? fmtMinutes(item.seconds) : null;
   const subtitle = item.hardcoded
-    ? 'Системное · нельзя заблокировать' + timePart
+    ? 'Системное · нельзя заблокировать'
     : item.systemDefault
-      ? 'По умолчанию разрешено системой' + timePart
+      ? 'По умолчанию разрешено системой'
       : item.category !== null
-        ? CATEGORY_LABELS[item.category] + (item.isSystem ? ' · системное' : '') + timePart
-        : item.packageName + timePart;
+        ? CATEGORY_LABELS[item.category] + (item.isSystem ? ' · системное' : '')
+        : item.packageName;
 
   return (
     <li className="flex items-center gap-3 rounded-xl border border-border bg-card p-3">
@@ -836,7 +945,30 @@ function AppRuleRow({
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground">{item.appLabel}</p>
-        <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+          {duration && (
+            <span aria-hidden className="shrink-0 text-xs tabular-nums text-foreground">
+              {duration}
+            </span>
+          )}
+        </div>
+        {duration && (
+          <div
+            role="meter"
+            aria-label={`Время использования — ${item.appLabel}`}
+            aria-valuemin={0}
+            aria-valuemax={maxSeconds}
+            aria-valuenow={item.seconds}
+            aria-valuetext={duration}
+            className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className="h-full rounded-full bg-blue-500"
+              style={{ width: `${(item.seconds / maxSeconds) * 100}%` }}
+            />
+          </div>
+        )}
       </div>
       <ModeSegmented
         value={item.mode}
@@ -957,7 +1089,13 @@ function ModeSegmented({
  * со своей TZ. Если родитель в другом TZ, бейдж может «опаздывать», но фактическая
  * блокировка корректна.
  */
-function SchedulesSection({ childId }: { childId: string }): ReactElement {
+function SchedulesSection({
+  childId,
+  timezone,
+}: {
+  childId: string;
+  timezone: string | null;
+}): ReactElement {
   const q = useSchedules(childId);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<AppBlockScheduleDto | undefined>(undefined);
@@ -1014,7 +1152,13 @@ function SchedulesSection({ childId }: { childId: string }): ReactElement {
       {schedules.length > 0 && (
         <ul className="space-y-2">
           {schedules.map((s) => (
-            <ScheduleRow key={s.id} childId={childId} schedule={s} onEdit={() => openEdit(s)} />
+            <ScheduleRow
+              key={s.id}
+              childId={childId}
+              timezone={timezone}
+              schedule={s}
+              onEdit={() => openEdit(s)}
+            />
           ))}
         </ul>
       )}
@@ -1033,7 +1177,9 @@ function ScheduleRow({
   childId,
   schedule,
   onEdit,
+  timezone,
 }: {
+  timezone: string | null;
   childId: string;
   schedule: AppBlockScheduleDto;
   onEdit: () => void;
@@ -1042,14 +1188,13 @@ function ScheduleRow({
   const del = useDeleteSchedule(childId);
 
   // Локальное «сейчас активно» — пересчитываем каждые 30 сек, плюс при mount.
-  // TZ браузера родителя (см. комментарий выше).
-  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  // Часовой пояс получен от телефона ребёнка; при неизвестном TZ активность не угадываем.
   const [now, setNow] = useState<Date>(() => new Date());
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
   }, []);
-  const activeNow = isScheduleActiveAt(schedule, now, browserTz);
+  const activeNow = timezone !== null && isScheduleActiveAt(schedule, now, timezone);
 
   function toggle(): void {
     if (update.isPending) return;

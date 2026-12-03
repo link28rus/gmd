@@ -188,6 +188,7 @@ class Zone {
     required this.centerLon,
     required this.radius,
     this.allChildren = false,
+    this.blockApps = false,
     this.childIds = const [],
     this.states = const [],
     this.timezone,
@@ -206,6 +207,7 @@ class Zone {
 
   /// Зона для всех детей семьи, включая будущих.
   final bool allChildren;
+  final bool blockApps;
 
   /// Явные назначения; пусто при [allChildren].
   final List<String> childIds;
@@ -232,6 +234,7 @@ class Zone {
         centerLon: _double(json['centerLon']),
         radius: _int(json['radius'], kZoneRadiusDefault),
         allChildren: (json['allChildren'] as bool?) ?? false,
+        blockApps: (json['blockApps'] as bool?) ?? false,
         childIds: (json['childIds'] as List? ?? const []).whereType<String>().toList(),
         states: _maps(json['states'])
             .map((s) => ZoneChildState(
@@ -266,6 +269,7 @@ class ZoneInput {
     required this.centerLon,
     required this.radius,
     required this.allChildren,
+    this.blockApps,
     required this.childIds,
     this.timezone,
     this.schedule,
@@ -279,6 +283,7 @@ class ZoneInput {
   final double centerLon;
   final int radius;
   final bool allChildren;
+  final bool? blockApps;
   final List<String> childIds;
   final String? timezone;
   final ZoneSchedule? schedule;
@@ -292,6 +297,7 @@ class ZoneInput {
         'centerLon': centerLon,
         'radius': radius,
         'allChildren': allChildren,
+        if (blockApps != null) 'blockApps': blockApps,
         // При allChildren=true backend их игнорирует — не шлём лишнего.
         'childIds': allChildren ? const <String>[] : childIds,
         'timezone': ?timezone,
@@ -599,6 +605,44 @@ class PlaceSuggestion {
       );
 }
 
+enum ZoneStatsPeriod { today, week, month }
+
+enum ZoneUsageCoverage { none, partial, complete }
+
+@immutable
+class ZoneUsageApp {
+  const ZoneUsageApp({required this.packageName, this.appLabel, required this.seconds});
+
+  final String packageName;
+  final String? appLabel;
+  final int seconds;
+
+  factory ZoneUsageApp.fromJson(Map<String, dynamic> json) => ZoneUsageApp(
+        packageName: json['packageName'] as String,
+        appLabel: json['appLabel'] as String?,
+        seconds: _int(json['seconds']),
+      );
+}
+
+@immutable
+class ZoneUsage {
+  const ZoneUsage({required this.coverage, required this.totalSec, required this.apps});
+
+  final ZoneUsageCoverage coverage;
+  final int totalSec;
+  final List<ZoneUsageApp> apps;
+
+  factory ZoneUsage.fromJson(Map<String, dynamic> json) => ZoneUsage(
+        coverage: switch (json['coverage']) {
+          'complete' => ZoneUsageCoverage.complete,
+          'partial' => ZoneUsageCoverage.partial,
+          _ => ZoneUsageCoverage.none,
+        },
+        totalSec: _int(json['totalSec']),
+        apps: _maps(json['apps']).map(ZoneUsageApp.fromJson).toList(),
+      );
+}
+
 /// Статистика визитов одного ребёнка в зону (`GET /zones/:id/stats`).
 @immutable
 class ZoneChildStats {
@@ -613,6 +657,7 @@ class ZoneChildStats {
     this.ongoing = false,
     this.typicalArrivalMin,
     this.typicalDepartureMin,
+    this.usage,
   });
 
   final String childId;
@@ -631,6 +676,7 @@ class ZoneChildStats {
   /// Минута дня в поясе зоны.
   final int? typicalArrivalMin;
   final int? typicalDepartureMin;
+  final ZoneUsage? usage;
 
   factory ZoneChildStats.fromJson(Map<String, dynamic> json) => ZoneChildStats(
         childId: (json['childId'] as String?) ?? '',
@@ -643,6 +689,10 @@ class ZoneChildStats {
         ongoing: (json['ongoing'] as bool?) ?? false,
         typicalArrivalMin: _intOrNull(json['typicalArrivalMin']),
         typicalDepartureMin: _intOrNull(json['typicalDepartureMin']),
+        usage: switch (json['usage']) {
+          final Map<String, dynamic> usage => ZoneUsage.fromJson(usage),
+          _ => null,
+        },
       );
 }
 

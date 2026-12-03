@@ -39,7 +39,11 @@ export class AppBlockingService implements OnModuleInit {
   // - наш child app — иначе родитель не сможет принять команду «снять блок»
   // - MAX (мессенджер ru.oneme.app, пока не используется массово, но добавлен
   //   на случай если ребёнок захочет связаться с родителем во время блокировки)
-  static readonly HARDCODED_ALLOWED = ['ru.link28rus.gmd.child', 'ru.oneme.app'] as const;
+  static readonly HARDCODED_ALLOWED = [
+    'pro.periscop.child',
+    'ru.oneme.app',
+    'ru.link28rus.gmd.child',
+  ] as const;
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -87,7 +91,8 @@ export class AppBlockingService implements OnModuleInit {
     childId: string;
     createdByUserId: string;
     durationMin: number;
-  }): Promise<{ sessionId: string; startedAt: Date; endsAt: Date }> {
+    reason?: string;
+  }): Promise<{ sessionId: string; startedAt: Date; endsAt: Date; reason: string | null }> {
     const device = await this.prisma.childDevice.findFirst({
       where: { childId: params.childId, revokedAt: null },
       select: { id: true, fcmToken: true, rustorePushToken: true },
@@ -122,6 +127,7 @@ export class AppBlockingService implements OnModuleInit {
         state: 'ACTIVE',
         startedAt,
         endsAt,
+        reason: params.reason,
       },
     });
 
@@ -142,7 +148,7 @@ export class AppBlockingService implements OnModuleInit {
     this.logger.log(
       `block-session created id=${session.id} child=${params.childId} duration=${params.durationMin}min`,
     );
-    return { sessionId: session.id, startedAt, endsAt };
+    return { sessionId: session.id, startedAt, endsAt, reason: session.reason };
   }
 
   /**

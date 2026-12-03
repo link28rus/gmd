@@ -23,7 +23,11 @@ import { ZodValidationPipe } from '../common/zod/zod-validation.pipe';
 import { AppControlService } from './app-control.service';
 import { AppBlockingService } from './app-blocking.service';
 import { ScheduleService } from './schedule.service';
-import { CreateBlockSessionSchema, type CreateBlockSessionBody } from './dto/block-session.dto';
+import {
+  CreateBlockSessionSchema,
+  type BlockSessionDto,
+  type CreateBlockSessionBody,
+} from './dto/block-session.dto';
 import { PutAppRuleSchema, type PutAppRuleBody } from './dto/app-rule.dto';
 import {
   CreateScheduleSchema,
@@ -34,6 +38,7 @@ import {
   type UpdateScheduleBody,
 } from './dto/schedule.dto';
 import type { AppBlockSchedule } from '@prisma/client';
+import { AppControlSyncService } from './app-control-sync.service';
 
 interface AuthedRequest extends Request {
   user: { userId: string; familyId: string; role: 'owner' | 'parent' | 'admin' };
@@ -52,7 +57,14 @@ export class AppControlParentController {
     @Inject(AppBlockingService) private readonly blocking: AppBlockingService,
     @Inject(ScheduleService) private readonly schedules: ScheduleService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AppControlSyncService) private readonly sync: AppControlSyncService,
   ) {}
+
+  @Get('status')
+  async status(@Req() req: AuthedRequest, @Param('childId') childId: string) {
+    await this.assertChildInFamily(req.user.familyId, childId);
+    return this.sync.status(childId);
+  }
 
   @Get('installed-apps')
   async installedApps(
@@ -95,17 +107,19 @@ export class AppControlParentController {
     @Req() req: AuthedRequest,
     @Param('childId') childId: string,
     @Body(new ZodValidationPipe(CreateBlockSessionSchema)) dto: CreateBlockSessionBody,
-  ): Promise<{ sessionId: string; startedAt: string; endsAt: string }> {
+  ): Promise<BlockSessionDto> {
     await this.assertChildInFamily(req.user.familyId, childId);
     const result = await this.blocking.createSession({
       childId,
       createdByUserId: req.user.userId,
       durationMin: dto.durationMin,
+      reason: dto.reason,
     });
     return {
       sessionId: result.sessionId,
       startedAt: result.startedAt.toISOString(),
       endsAt: result.endsAt.toISOString(),
+      ...(result.reason ? { reason: result.reason } : {}),
     };
   }
 
@@ -116,7 +130,7 @@ export class AppControlParentController {
   async activeBlockSession(
     @Req() req: AuthedRequest,
     @Param('childId') childId: string,
-  ): Promise<{ sessionId: string; startedAt: string; endsAt: string } | null> {
+  ): Promise<BlockSessionDto | null> {
     await this.assertChildInFamily(req.user.familyId, childId);
     const session = await this.blocking.getActiveSession(childId);
     if (!session) return null;
@@ -124,6 +138,7 @@ export class AppControlParentController {
       sessionId: session.id,
       startedAt: session.startedAt.toISOString(),
       endsAt: session.endsAt.toISOString(),
+      ...(session.reason ? { reason: session.reason } : {}),
     };
   }
 

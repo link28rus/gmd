@@ -659,6 +659,12 @@ New features requiring consent:
 - OEM quirks: MIUI/HyperOS block sideload-app a11y unless user grants "Ограниченные настройки" in App Info
 - Onboarding wizard walks through per-OEM steps
 
+**Пауза YouTube при блокировке (Android 12+):**
+
+- Действующее правило блокировки автоматически ставит на паузу локальное воспроизведение YouTube, включая уже открытое мини-окно.
+- Разовый системный «Доступ к уведомлениям» позволяет обратиться к медиасессии. Служба отключает доставку уведомлений всех категорий и не обрабатывает их содержимое.
+- Без этого доступа продолжает работать обычная блокировка приложений. При снятии ограничения воспроизведение можно возобновить вручную.
+
 **Location Tracking:**
 
 - `LocationForegroundService` (Kotlin, uses WorkManager for periodic location updates if needed)
