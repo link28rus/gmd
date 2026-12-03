@@ -89,6 +89,37 @@ describe('Возвращение контроля приложений', () => {
     expect(hooks.useUsage).toHaveBeenLastCalledWith('child', 'day', 'yesterday');
   });
 
+  it('оставляет управление доступным, если WebView не знает часовой пояс ребёнка', () => {
+    const report = '2026-12-03T04:44:00Z';
+    (hooks.useAppControlStatus as jest.Mock).mockReturnValue({
+      data: {
+        reportedAt: report,
+        usageReportedAt: report,
+        accessibility: true,
+        usageStats: true,
+        timezone: 'Unsupported/TimeZone',
+        applied: true,
+      },
+    });
+    (hooks.useUsage as jest.Mock).mockImplementation((_childId, range) => ({
+      data: {
+        result: {
+          totalSeconds: 60,
+          byHour: range === 'week' ? [0, 0, 0, 0, 0, 0, 60] : [60, ...Array(23).fill(0)],
+          byPackage: [],
+          byCategory: {},
+        },
+      },
+      dataUpdatedAt: Date.parse(report),
+    }));
+
+    render(<ParentalControlClient childId="child" onBack={jest.fn()} />);
+    expect(screen.getByRole('button', { name: 'Заблокировать приложения' })).toBeEnabled();
+    expect(screen.getByText(/04:44 UTC/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '7 дней' }));
+    expect(screen.getByRole('button', { name: 'День 7 · 1 мин' })).toBeInTheDocument();
+  });
+
   const youtube: InstalledAppDto = {
     packageName: 'com.google.android.youtube',
     appLabel: 'YouTube',

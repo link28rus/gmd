@@ -79,6 +79,16 @@ function fmtMinutes(seconds: number): string {
   return m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
 }
 
+function supportedTimeZone(timeZone: string): string | null {
+  try {
+    new Intl.DateTimeFormat('ru-RU', { timeZone });
+    return timeZone;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
 export default function ParentalControlClient({
   childId,
   onBack,
@@ -111,7 +121,8 @@ export default function ParentalControlClient({
   const activeBlock = activeBlockQ.data ?? null;
   const rules = rulesQ.data?.rules ?? [];
   const lastReport = statusQ.data?.usageReportedAt;
-  const timeZone = statusQ.data?.timezone ?? 'UTC';
+  const deviceTimeZone = statusQ.data?.timezone;
+  const timeZone = useMemo(() => supportedTimeZone(deviceTimeZone ?? 'UTC'), [deviceTimeZone]);
 
   const childrenQ = useChildren();
   const child = childrenQ.data?.children.find((item) => item.id === childId);
@@ -216,7 +227,7 @@ export default function ParentalControlClient({
               Последний отчёт ·{' '}
               <time dateTime={lastReport}>
                 {new Date(lastReport).toLocaleString('ru-RU', {
-                  timeZone,
+                  timeZone: timeZone ?? 'UTC',
                   day: 'numeric',
                   month: 'short',
                   hour: '2-digit',
@@ -267,7 +278,7 @@ export default function ParentalControlClient({
       </section>
 
       {/* v0.48: расписания автоблокировки (по дням и времени). */}
-      <SchedulesSection childId={childId} timezone={statusQ.data?.timezone ?? null} />
+      <SchedulesSection childId={childId} timezone={deviceTimeZone == null ? null : timeZone} />
 
       {/* v0.39.2: убрали отдельный AppsList — статистика и список приложений
           теперь в AppRulesSection (одна секция). */}
@@ -350,15 +361,17 @@ function Chart({
 }: {
   seconds: number[];
   isWeek: boolean;
-  timeZone: string;
+  timeZone: string | null;
   fetchedAt: number;
 }): ReactElement {
   const [selected, setSelected] = useState<number | null>(null);
   const max = Math.max(...seconds);
   const active = selected !== null && seconds[selected] > 0 ? selected : seconds.indexOf(max);
-  const weekLabels = isWeek ? weekDateLabels(fetchedAt, timeZone) : [];
+  const weekLabels = isWeek && timeZone ? weekDateLabels(fetchedAt, timeZone) : null;
   const labelFor = (index: number) =>
-    isWeek ? weekLabels[index] : `${hourLabel(index)}–${hourLabel(index + 1)}`;
+    isWeek
+      ? (weekLabels?.[index] ?? `День ${index + 1}`)
+      : `${hourLabel(index)}–${hourLabel(index + 1)}`;
   const valueFor = (index: number) => {
     const value = seconds[index];
     const remainder = value % 60;
@@ -408,7 +421,7 @@ function Chart({
         className={`mt-1 flex text-[10px] tabular-nums text-muted-foreground ${isWeek ? 'gap-2' : 'justify-between'}`}
       >
         {isWeek
-          ? weekLabels.map((label) => (
+          ? (weekLabels ?? seconds.map((_, index) => String(index + 1))).map((label) => (
               <span key={label} className="min-w-0 flex-1 text-center">
                 {label}
               </span>
